@@ -2122,9 +2122,24 @@ def read_project_page(proj_dir):
 
 
 def clean_title(title):
-    """A page title that is safe as a file name and as a [[link]] target."""
+    """A page title that is safe as a file name and as a [[link]] target; '' when it cannot be used.
+
+    Titles come from a plan, written by an LLM that read untrusted text, and the script's own writes are not behind
+    the write guard. So a name that an agent would load as its instructions (CLAUDE.md, AGENTS.md, … in any folder)
+    is refused, as is anything that would become a hidden file or leave the folder.
+    """
     title = re.sub(r"[\\/:*?\"<>|#^\[\]\x00-\x1f]", " ", unicodedata.normalize("NFC", str(title or "")))
-    return " ".join(title.split()).strip(" .")[:80].strip()
+    title = " ".join(title.split()).strip(" .")[:80].strip(" .")
+    if _norm_name(title) in INSTRUCTION_FILES or _norm_name(title + ".md") in INSTRUCTION_FILES:
+        return ""
+    return title
+
+
+def is_notes_path(path, proj_dir):
+    """True for a path the script may write a notes page to: a visible markdown file directly in the project's
+    notes/ folder whose name is not an agent instruction file."""
+    return (path.parent == proj_dir / "notes" and path.suffix == ".md" and not path.name.startswith(".")
+            and _norm_name(path.name) not in INSTRUCTION_FILES)
 
 
 def vault_stems(cfg):
@@ -2160,6 +2175,8 @@ def script_note(proj_dir, kind):
 
 def append_note(path, proj_dir, description, blocks, date, heading=""):
     """Appends blocks, verbatim, to a notes page; creates the page with frontmatter when it is new."""
+    if not is_notes_path(path, proj_dir):  # never reached with a cleaned title; fails closed if it ever is
+        raise ValueError("not a notes page: %s" % path)
     addition = (heading + "\n\n" if heading else "") + join_blocks(blocks)
     if path.exists():
         text = path.read_text(encoding="utf-8")

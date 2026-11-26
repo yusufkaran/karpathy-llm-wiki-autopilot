@@ -548,7 +548,9 @@ class UnitTest(unittest.TestCase):
             (d / "PRJ-acme.md").write_text(big_page("en"), encoding="utf-8")
             # A sloppy plan: unknown ids, a rewritten item, an empty keep list for decisions, half the notes forgotten.
             plan = {"status": "Too short", "open_keep": ["O1", "O99", "- [ ] reworded"], "open_duplicates": {"O1": "O2"},
-                    "decisions_keep": [], "notes_groups": [{"title": "", "items": ["N1"]}, {"title": "Setup", "items": ["N2", "N777"]}]}
+                    "decisions_keep": [], "notes_groups": [{"title": "", "items": ["N1"]}, {"title": "Setup", "items": ["N2", "N777"]},
+                                                           {"title": "claude", "items": ["N3"]}, {"title": "../AGENTS", "items": ["N4"]},
+                                                           {"title": ".claude.local", "items": ["N5"]}]}
             stats = self.vm.apply_plan(cfg, d, plan, ["status", "open", "decisions", "notes"], "2026-11-21")
             page = (d / "PRJ-acme.md").read_text(encoding="utf-8")
             notes = "".join(p.read_text(encoding="utf-8") for p in (d / "notes").glob("*.md"))
@@ -561,7 +563,28 @@ class UnitTest(unittest.TestCase):
             self.assertEqual(re.findall(r"OMARK\d+", page), ["OMARK0"])
             self.assertIn("NMARK1:", (d / "notes/Setup.md").read_text(encoding="utf-8"))
             self.assertIn("NMARK0:", (d / "notes/acme misc notes.md").read_text(encoding="utf-8"))  # forgotten and long
+            # A plan cannot plant a file that agents load as instructions: those groups are ignored, their items filed as misc.
+            self.assertEqual(sorted(p.name for p in (d / "notes").iterdir()),
+                             ["Setup.md", "acme backlog.md", "acme misc notes.md"])
+            self.assertEqual([n for n in os.listdir(str(d)) if n != "notes"], ["PRJ-acme.md"])
+            for marker in ("NMARK2:", "NMARK3:", "NMARK4:"):
+                self.assertIn(marker, (d / "notes/acme misc notes.md").read_text(encoding="utf-8"))
             self.assertIn("short note NMARK19 stays", page)  # forgotten but short: stays
+
+    def test_note_titles_cannot_name_instruction_files(self):
+        self.vm.set_language("en")
+        for title in ("CLAUDE", "claude.md", "Claude.local", "AGENTS", "agents.override", "GEMINI", " .claude. ", "../AGENTS.md"):
+            self.assertEqual(self.vm.clean_title(title), "", title)
+        self.assertEqual(self.vm.clean_title(".hidden/Deploy: steps"), "hidden Deploy steps")
+        self.assertEqual(self.vm.clean_title("Claude API notes"), "Claude API notes")
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "02-Projects/PRJ-acme"
+            for bad in (d / "notes/CLAUDE.md", d / "notes/.x.md", d / "CLAUDE.md", d / "notes/sub/x.md", d / "notes/x.txt"):
+                self.assertFalse(self.vm.is_notes_path(bad, d), bad)
+                with self.assertRaises(ValueError):
+                    self.vm.append_note(bad, d, "x", ["- x"], "2026-11-21")
+                self.assertFalse(bad.exists())
+            self.assertTrue(self.vm.is_notes_path(d / "notes/Deploy.md", d))
 
     def test_search_finds_suffixed_turkish_words(self):
         self.assertEqual(self.vm.fold("ISLAK Önbelleği İstanbul"), "islak onbellegi istanbul")

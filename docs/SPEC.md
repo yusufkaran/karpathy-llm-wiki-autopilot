@@ -69,6 +69,12 @@ alert is set. Protected:
   including all of `.git` except `objects/` (but `objects/info/` is protected), `logs/`, `index` and `*.lock`;
 - `99-Meta/**` except `99-Meta/Lint/`, and `index.md`, `log.md` at the root.
 
+The consolidation applies a plan with the script's own writes, which are outside this guard, so they are restricted
+instead: `apply_plan` writes only the project page and `notes/<title>.md` in that project. `clean_title` refuses a
+plan's title that would name an instruction file or a hidden file (the group is ignored and its items are filed as
+misc), and `append_note` refuses every path that is not a visible `.md` file directly in the project's `notes/`
+folder (`is_notes_path`).
+
 ## Project page limits and consolidation
 
 A project page is injected at session start and read by the worker on every session, so its sections are bounded.
