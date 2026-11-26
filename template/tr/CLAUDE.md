@@ -25,7 +25,7 @@ log.md        zaman çizelgesi; betik sona ekler, elle düzenlenmez
     sessions/     YYYY-MM-DD <ad> <makine>.md — o günün oturum kayıtları
     decisions/    ADR-NNNN <karar>.md
     meetings/     YYYY-MM-DD <başlık>.md
-    notes/        çalışma notu, debug günlüğü, spec
+    notes/        çalışma notu, debug günlüğü, spec; proje sayfasından taşınanlar
 03-Areas/     süregelen alanlar
 04-Resources/
     Topics/     kavram ve öğrenim; başlık bir iddia cümlesidir
@@ -86,14 +86,18 @@ Mevcut bir sayfayı düzenlerken var olan frontmatter alanlarını koru.
 
 ### Proje sayfası
 
-`PRJ-<ad>.md` şu bölümleri taşır ve hep güncel tutulur:
+`PRJ-<ad>.md`, o projedeki her oturumun başında ajana gösterilen sayfadır; bu yüzden kısa ve güncel kalır. Aşağıdaki sınırları betik zorlar:
 
 - `## Özet`: proje nedir, kimin için, hangi teknolojilerle.
-- `## Durum`: şu an nerede. Üç beş cümle; her oturumdan sonra yeniden yazılır, uzatılmaz.
-- `## Açık işler`: `- [ ]` satırları. Biten iş `- [x]` yapılır, bir sonraki güncellemede silinir.
-- `## Kararlar`: tek satırlık kararlar ve ADR linkleri.
-- `## Bilinmesi gerekenler`: kurulum, deploy, tuzaklar, önemli dosya yolları.
+- `## Durum`: şu an nerede. Üç beş cümle, en çok 120 kelime; her oturumdan sonra değiştirilir, uzatılmaz.
+- `## Açık işler`: tek satırlık `- [ ]` maddeleri, en önemlisi en üstte, en çok 25. Biten iş `- [x]` yapılır; günlük toparlama onu siler.
+- `## Kararlar`: tek satırlık kararlar ve ADR linkleri, en çok 40.
+- `## Bilinmesi gerekenler`: tek satırlık işaretçiler, en çok 25 satır ve satır başına 30 kelime: o alanda çalışmadan önce bilinmesi gereken şey, sonunda `→ [[not sayfası]]`. Bilginin kendisi (kurulum, deploy, tuzaklar, dosya yolları) `notes/` altındaki sayfalarda durur. Tek kısa satıra sığan bir bilgi doğrudan burada durabilir.
 - `## Oturumlar`: tablo görünümü (`![[Oturumlar.base#Proje]]`); dokunma.
+
+Sığmayan her şey kelimesi kelimesine projenin `notes/` klasöründeki sayfalara taşınır: `<ad> bekleyen işler` (ertelenen açık işler), `<ad> durum geçmişi`, `<ad> karar geçmişi` ve bilinmesi gerekenler için konu başına bir sayfa. Proje sayfasındaki `Ertelenen işler: [[<ad> bekleyen işler]] (12)` gibi satırlar bu sayfalara işaret eder; bu satırları betik yazar.
+
+Not sayfasının frontmatter'ında `type: note` bulunur ve adı vault'taki başka hiçbir sayfanın adıyla aynı olmaz.
 
 ### Oturum kaydı
 
@@ -117,7 +121,7 @@ Kayda değer olmayan kısa oturumlar için betik tek satır ekler: `- 16:05 · 3
 Arka plan işçisi biten her oturum için bir özet (digest) verir. İşçi rolündeki ajan:
 
 1. Oturum dosyasının sonuna yukarıdaki biçimde bölüm ekler.
-2. Proje sayfasının `Durum` ve `Açık işler` bölümlerini günceller; karar varsa `Kararlar`'a ekler.
+2. Proje sayfasının `Durum` ve `Açık işler` bölümlerini yukarıdaki sınırlar içinde günceller; karar varsa `Kararlar`'a ekler; kalıcı kurulum ya da tuzak bilgisini `notes/` altındaki bir sayfaya yazar ve `Bilinmesi gerekenler`'e tek satırlık işaretçi bırakır.
 3. Kalıcı ve gerekçeli bir mimari karar varsa ADR açar (numara: mevcut en büyük + 1).
 4. Başka projelerde de işe yarayacak bir öğrenim varsa Topic'i, yeni bir araç ya da servis varsa Entity'yi günceller ya da açar.
 5. Kayda değer bir şey yoksa hiçbir dosyaya dokunmaz.
@@ -135,22 +139,27 @@ Kullanıcı "obsidiene geçir", "bunu not al" dediğinde `vault-hafiza` skill'i 
 2. `04-Resources/Sources/` altına özet sayfası yaz; `raw` alanına ham dosyanın yolunu koy.
 3. Kaynağın değdiği Topic, Entity ve proje sayfalarını güncelle; çelişkileri işaretle.
 
+### Toparlama (otomatik)
+
+`vm consolidate` günde bir kez çalışır ve proje sayfalarını sınırları içinde tutar. Bitmiş açık işleri siler, projenin 14 gündür dokunmadan geçtiği açık işleri bekleyen işler sayfasına taşır. Bir bölüm sınırını %25'ten fazla aştığında ajandan bir plan ister: yeni durum metni, hangi maddelerin kalacağı ve diğerlerinin hangi not sayfasına gideceği. Planı betik uygular ve maddeleri kendisi, değiştirmeden taşır; yani bir plan hiçbir şeyi silemez ya da yeniden yazamaz. Aynı şey, bir sayfayı sınırın üstüne çıkaran oturumun hemen ardından da yapılır. Haftada bir kadar ikinci bir geçiş, iki ya da daha fazla projede geçen öğrenimleri Topic sayfalarında toplar. Her çalışma tek commit'tir; git ile geri alınabilir.
+
 ### Soru cevaplama (query)
 
-1. Önce `index.md`'yi oku, ilgili sayfaları bul, sonra onları oku.
-2. "Ne kadar çalıştım" türü sorular için `vm report` çıktısını kullan; süreyi kafadan hesaplama.
-3. Cevabı sayfa linkleriyle ver. Cevap kalıcı değer taşıyorsa `04-Resources/Syntheses/` altına sayfa olarak kaydetmeyi öner.
+1. Proje sorusunda önce proje sayfasını oku; `Bilinmesi gerekenler` satırları not sayfalarına işaret eder.
+2. Vault'un herhangi bir yerindeki bir şeyi bulmak için `vm search "<kelime>"` çalıştır (istersen `--project <ad>`, `--since <tarih>`, `--type session`). Kelime köküyle eşleşir; bir iki anahtar kelimeyle ara, sonuç çıkmazsa başka kelimeyle yeniden dene. `index.md` bütün sayfaların kataloğudur.
+3. "Ne kadar çalıştım" türü sorular için `vm report` çıktısını kullan; süreyi kafadan hesaplama.
+4. Cevabı sayfa linkleriyle ver. Cevap kalıcı değer taşıyorsa `04-Resources/Syntheses/` altına sayfa olarak kaydetmeyi öner.
 
 ### Sağlık kontrolü (lint)
 
-`vm lint` kopuk linkleri, hiçbir yerden linklenmeyen sayfaları ve eksik frontmatter'ı raporlar. Anlam denetimi (çelişen ya da eskimiş iddialar, sayfası olmayan ama sık geçen kavramlar) ajan tarafından yapılır ve aynı rapora eklenir. Rapor `99-Meta/Lint/YYYY-MM-DD.md` dosyasına yazılır. Lint hiçbir sayfayı silmez.
+`vm lint` kopuk linkleri, hiçbir yerden linklenmeyen sayfaları, eksik frontmatter'ı ve boyut sınırını aşan proje sayfalarını raporlar. Anlam denetimi (çelişen ya da eskimiş iddialar, sayfası olmayan ama sık geçen kavramlar) ajan tarafından yapılır ve aynı rapora eklenir. Rapor `99-Meta/Lint/YYYY-MM-DD.md` dosyasına yazılır. Lint hiçbir sayfayı silmez.
 
 ## Yasaklar
 
 - **Sır yazılmaz.** API anahtarı, token, şifre, özel anahtar, bağlantı dizesi vault'a asla girmez. Gerekirse "anahtar `.env` dosyasında, `X_API_KEY` adıyla" gibi yerini yaz, değerini yazma.
 - `01-Journal/` içindeki metin değiştirilmez.
 - `05-Raw/` altındaki dosyalar ve geçmiş oturum bölümleri değiştirilmez.
-- Sayfa silinmez, dosya taşınmaz. Gereksiz görünen sayfa lint raporunda önerilir.
+- Sayfa silinmez, dosya taşınmaz. Gereksiz görünen sayfa lint raporunda önerilir. (Toparlama maddeleri sayfalar arasında taşır; yalnızca bitmiş `- [x]` maddeleri siler.)
 - `index.md` ve `log.md` elle düzenlenmez.
 - İşçi rolündeki ajan git komutu çalıştırmaz; commit ve push'u betik yapar.
 
@@ -166,12 +175,14 @@ Betikler `99-Meta/System/` altındadır ve her makinede `~/.vault-memory/bin/vm`
 | `vm dashboard` | Süre panosunu `http://127.0.0.1:4747` adresinde açar |
 | `vm ingest` | `00-Inbox/`, `05-Raw/clippings/` ve `05-Raw/files/` altındaki yeni dosyaları işler |
 | `vm backfill --days 7 --project <ad>` | Kurulumdan önceki oturumları geçmiş kuyruğuna alır; yalnızca son N günün oturuşları işlenir, işçi bunları eskiden yeniye sırayla işler |
+| `vm consolidate [--project <ad>] [--dry-run]` | Proje sayfalarını boyut sınırları içinde tutar; `--dry-run` yalnızca boyutları gösterir |
+| `vm search "<kelimeler>" [--project <ad>] [--since <tarih>]` | Vault'ta tam metin arama; kelime köküyle eşleşir; `--json` makine okunur çıktı verir |
 | `vm index` | `index.md`'yi yeniden üretir |
 | `vm lint` | Sağlık raporu yazar |
 | `vm sync` | pull, commit, push |
 | `vm status` | Kuyruk ve son çalışma durumu; `--json` makine okunur çıktı verir |
 | `vm capture` | İşlenmemiş oturumların ham özetini `outbox/<makine>` dalına gönderir (LLM çağırmaz) |
-| `vm tick` | Zamanlayıcının çağırdığı giriş: önce `capture`, sonra `worker` |
+| `vm tick` | Zamanlayıcının çağırdığı giriş: önce `capture`, sonra `worker`, günde bir kez de `consolidate` |
 | `vm config <anahtar> <değer>` | Bu makinenin ayarını gösterir ya da değiştirir |
 | `vm install` / `vm uninstall` | Bu makineye hook, skill ve zamanlayıcıyı kurar ya da kaldırır |
 
@@ -180,4 +191,5 @@ Betikler `99-Meta/System/` altındadır ve her makinede `~/.vault-memory/bin/vm`
 - Her makine kendi oturumlarını işler ve `99-Meta/System/processed.txt` defterine "makine, oturum, işlenen son konum" satırı ekler. Defter git ile paylaşılır; bir makine, başkasının işlediği oturumu ikinci kez işlemez.
 - `capture` açık olan makine (ör. kapağı sık kapanan dizüstü), her ajan cevabından sonra işlenmemiş oturumlarının sırları temizlenmiş özetini `outbox/<makine>` dalına gönderir. Bu dal her seferinde üzerine yazılır, `main` geçmişine girmez.
 - `process_remote` açık olan makine (ör. hep açık bir sunucu), bir paketin sahibi `remote_idle_minutes` (30 dk) içinde işlemediyse paketi kendisi işler ve kaydı paketin sahibinin adına yazar. Böylece kapağı kapatılan dizüstünün son oturumu da vault'a girer.
+- Günlük toparlama, `consolidate_hour`'dan (04:00) sonra zamanlayıcısı ilk çalışan makinede yapılır; `99-Meta/System/consolidated.txt` defteri diğerlerinin tekrarlamasını önler. `vm config consolidate false` bir makinede kapatır.
 - Oturum dosyasındaki `minutes` ve `sessions` alanları dosyadaki `(N dk · araç)` başlıklarından yeniden hesaplanır; başlıktaki süreyi değiştirme.

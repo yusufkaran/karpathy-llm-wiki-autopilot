@@ -28,17 +28,23 @@ English | [Türkçe](README.tr.md)
   decisions and open items. Trivial sessions get a one-line entry.
 - **Living project pages.** Status, open items, decisions and "good to know" are rewritten after every session.
   Architecture decision records, topic pages and tool pages are opened when a session warrants them.
-- **Memory at session start.** A `SessionStart` hook gives every new Claude Code session the project's status,
-  open items and last five sessions. Agents without hooks, such as Codex, can print the same text with `vm context`.
+- **Pages that stay small.** Each section of a project page has a size limit that the script enforces. What does not
+  fit moves, word for word, to notes pages in the project folder: the LLM only plans which item goes where, the script
+  moves it, so nothing is lost or reworded. `vm consolidate` runs once a day, one commit per run.
+- **Memory at session start.** A `SessionStart` hook gives every new Claude Code session a brief of at most 400 words
+  (status, the top open items, the top pitfalls, in whole sentences) and a map of where the rest is. Agents without
+  hooks, such as Codex, can print the same text with `vm context`.
+- **Search for agents.** `vm search` is full-text search over the vault (SQLite FTS5, no extra dependency). It
+  matches word stems, so `önbellek` also finds `önbelleği`, and filters by project, date and page type.
 - **Time tracking.** Active minutes per project and day: `vm report` in the terminal, a local dashboard with charts.
 - **Several machines, one memory.** Git sync with a shared ledger, so no session is processed twice. A laptop that
   was closed mid-session can hand its last session to an always-on machine.
 - **Source ingest.** Drop an article or PDF into `00-Inbox/` or `05-Raw/clippings/`; `vm ingest` writes a summary
   page and updates the pages it touches.
-- **Health check.** `vm lint` finds broken links, orphan pages and missing frontmatter.
+- **Health check.** `vm lint` finds broken links, orphan pages, missing frontmatter and pages over their size limits.
 - **Safe by default.** Secrets are redacted before anything reaches the model, commits that contain a secret are
   blocked, and the background agent cannot change its own code, config or instruction files.
-- **Light.** One Python file using only the standard library. No database, no always-on daemon.
+- **Light.** One Python file using only the standard library. No database server, no always-on daemon.
 - **English or Turkish** vault pages, CLI output and dashboard.
 
 ## Requirements
@@ -157,7 +163,7 @@ It reads the vault on every refresh and changes nothing. Options: `--port`, `--h
 | Command | What it does |
 |---|---|
 | `vm worker [--now] [--session ID] [--sync] [--max N]` | Process finished sessions, commit, push |
-| `vm tick` | Timer entry point: `capture`, then `worker` |
+| `vm tick` | Timer entry point: `capture`, then `worker`, and once a day `consolidate` |
 | `vm hook session-start\|session-end\|stop` | Claude Code hook entry point |
 | `vm report [--project P] [--from D --to D \| --days N \| --week this\|last] [--detail] [--json]` | Time per project and day |
 | `vm status [--json]` | Queue, alert, last log lines |
@@ -165,6 +171,8 @@ It reads the vault on every refresh and changes nothing. Options: `--port`, `--h
 | `vm sync` | Pull, commit, push |
 | `vm index` | Regenerate `index.md` |
 | `vm lint` | Write a health report to `99-Meta/Lint/` |
+| `vm consolidate [--project P] [--dry-run] [--no-llm] [--topics]` | Keep project pages within their size limits; `--dry-run` only shows the sizes |
+| `vm search WORDS… [--project P] [--since D] [--until D] [--type T] [-n N] [--json] [--rebuild]` | Full-text search over the vault |
 | `vm context [--cwd DIR]` | Print the project memory for a folder (for agents without hooks, like Codex) |
 | `vm ingest [--now] [--path P] [--dry-run]` | Process new files in the inbox folders |
 | `vm backfill --days N [--project P] [--exclude X] [--dry-run]` | Queue sessions from before installation |
@@ -194,6 +202,15 @@ Settings come from two files. Per-machine values override shared ones.
 | `sources` | `["claude", "codex"]` | shared | Which agents' transcripts to read |
 | `projects_roots` | `~/Projects`, `~/projects`, `~/code`, `~/dev`, `~/src`, `~/work`, … | shared | Folders whose direct subfolders are projects |
 | `ingest_dirs` | `00-Inbox`, `05-Raw/clippings`, `05-Raw/files` | shared | Folders `vm ingest` watches |
+| `limit_status_words` | `120` | shared | Longest status section of a project page, in words |
+| `limit_open_items` | `25` | shared | Most open items on a project page |
+| `limit_decisions` | `40` | shared | Most decisions on a project page |
+| `limit_notes_items`, `limit_note_words` | `25`, `30` | shared | Most good-to-know lines, and words per line |
+| `limit_slack` | `0.25` | shared | A section is consolidated once it is this far over its limit |
+| `brief_words` | `400` | shared | Size of the brief a session starts with |
+| `stale_open_days` | `14` | shared | Open items the project has moved past for this long go to the backlog page (`0` = never) |
+| `consolidate`, `consolidate_hour` | `true`, `4` | shared | Run the daily consolidation, and the hour after which it runs |
+| `topics_interval_days` | `7` | shared | How often lessons shared by several projects are collected on Topic pages |
 | `vault` | – | machine | Path of the vault |
 | `machine` | host name | machine | Machine name used in file names |
 | `claude_bin` | `claude` | machine | Path of the Claude Code CLI |

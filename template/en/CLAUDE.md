@@ -25,7 +25,7 @@ log.md        timeline; the script appends to it, never edited by hand
     sessions/       YYYY-MM-DD <name> <machine>.md — that day's session log
     decisions/      ADR-NNNN <decision>.md
     meetings/       YYYY-MM-DD <title>.md
-    notes/          working notes, debug logs, specs
+    notes/          working notes, debug logs, specs; what was moved off the project page
 03-Areas/     ongoing areas of responsibility
 04-Resources/
     Topics/     concepts and lessons; the title is a claim
@@ -86,14 +86,18 @@ When editing an existing page, keep its existing frontmatter fields.
 
 ### Project page
 
-`PRJ-<name>.md` has these sections and is always kept current:
+`PRJ-<name>.md` is what an agent is shown at the start of every session in that project, so it stays short and current. The script enforces the limits below:
 
 - `## Summary`: what the project is, who it is for, which technologies.
-- `## Status`: where it stands now. Three to five sentences; rewritten after every session, never grown.
-- `## Open items`: `- [ ]` lines. Finished items become `- [x]` and are removed on the next update.
-- `## Decisions`: one-line decisions and ADR links.
-- `## Good to know`: setup, deploy, pitfalls, important file paths.
+- `## Status`: where it stands now. Three to five sentences, at most 120 words; replaced after every session, never grown.
+- `## Open items`: one-line `- [ ]` items, the most important first, at most 25. Finished items become `- [x]`; the daily consolidation removes them.
+- `## Decisions`: one-line decisions and ADR links, at most 40.
+- `## Good to know`: one-line pointers, at most 25 lines of 30 words each: what to know before working in an area, ending in `→ [[notes page]]`. The knowledge itself (setup, deploy, pitfalls, file paths) lives on pages under `notes/`. A fact that fits in one short line may stand here directly.
 - `## Sessions`: table view (`![[Sessions.base#Project]]`); do not touch.
+
+What does not fit is moved, word for word, to pages under the project's `notes/` folder: `<name> backlog` (deferred open items), `<name> status history`, `<name> decision log`, and one page per topic for good-to-know items. Lines such as `Deferred items: [[<name> backlog]] (12)` on the project page point to them; the script writes those lines.
+
+A notes page has frontmatter `type: note` and a name that no other page in the vault uses.
 
 ### Session entry
 
@@ -117,7 +121,7 @@ For short sessions with nothing worth recording, the script adds a single line: 
 The background worker hands over a digest for every finished session. The agent in the worker role:
 
 1. Appends a section in the format above to the end of the session file.
-2. Updates the `Status` and `Open items` sections of the project page; adds to `Decisions` if something was decided.
+2. Updates the `Status` and `Open items` sections of the project page within the limits above; adds to `Decisions` if something was decided; writes lasting setup or pitfall knowledge to a page under `notes/` and leaves a one-line pointer in `Good to know`.
 3. Opens an ADR for a lasting, reasoned architectural decision (number: current highest + 1).
 4. Updates or opens a Topic for a lesson that will help other projects too, or an Entity for a new tool or service.
 5. Touches no file if nothing is worth recording.
@@ -135,22 +139,27 @@ For a new file under `00-Inbox/`, `05-Raw/clippings/` or `05-Raw/files/` (when `
 2. Write a summary page under `04-Resources/Sources/`; put the raw file's path in `raw`.
 3. Update the Topic, Entity and project pages the source touches; flag contradictions.
 
+### Consolidation (automatic)
+
+`vm consolidate` runs once a day and keeps the project pages within their limits. It removes finished open items and moves open items that the project has moved past for 14 days to the backlog page. When a section is more than 25 % over its limit, it asks the agent for a plan: the new status text, which items stay, and which notes page each other item goes to. The script applies the plan and moves the items itself, unchanged, so a plan cannot lose or reword anything. The same happens right after a session that pushed a page over its limits. About once a week a second pass collects lessons that appear in two or more projects on Topic pages. Every run is one commit, so it can be reverted with git.
+
 ### Answering questions (query)
 
-1. Read `index.md` first, find the relevant pages, then read them.
-2. For "how much did I work" questions, use the output of `vm report`; never estimate time yourself.
-3. Answer with page links. If the answer has lasting value, offer to save it as a page under `04-Resources/Syntheses/`.
+1. For a project question, read the project page first; its `Good to know` lines point to the notes pages.
+2. To find something anywhere in the vault, run `vm search "<word>"` (optionally `--project <name>`, `--since <date>`, `--type session`). It matches word stems, so search with one or two key words and try another word when nothing comes back. `index.md` is the catalog of all pages.
+3. For "how much did I work" questions, use the output of `vm report`; never estimate time yourself.
+4. Answer with page links. If the answer has lasting value, offer to save it as a page under `04-Resources/Syntheses/`.
 
 ### Health check (lint)
 
-`vm lint` reports broken links, pages nothing links to, and missing frontmatter. The semantic check (contradicting or outdated claims, concepts that are mentioned often but have no page) is done by the agent and added to the same report. The report is written to `99-Meta/Lint/YYYY-MM-DD.md`. Lint never deletes a page.
+`vm lint` reports broken links, pages nothing links to, missing frontmatter and project pages over their size limits. The semantic check (contradicting or outdated claims, concepts that are mentioned often but have no page) is done by the agent and added to the same report. The report is written to `99-Meta/Lint/YYYY-MM-DD.md`. Lint never deletes a page.
 
 ## Prohibitions
 
 - **No secrets.** API keys, tokens, passwords, private keys and connection strings never enter the vault. If needed, write where the value lives ("the key is in `.env` as `X_API_KEY`"), never the value.
 - Text in `01-Journal/` is never changed.
 - Files under `05-Raw/` and past session sections are never changed.
-- No page is deleted, no file is moved. Pages that look unnecessary are proposed in the lint report.
+- No page is deleted, no file is moved. Pages that look unnecessary are proposed in the lint report. (The consolidation moves items between pages; it deletes only finished `- [x]` items.)
 - `index.md` and `log.md` are never edited by hand.
 - The agent in the worker role runs no git commands; the script commits and pushes.
 
@@ -166,12 +175,14 @@ The scripts live under `99-Meta/System/` and are available on every machine as `
 | `vm dashboard` | Opens the time dashboard at `http://127.0.0.1:4747` |
 | `vm ingest` | Processes new files under `00-Inbox/`, `05-Raw/clippings/` and `05-Raw/files/` |
 | `vm backfill --days 7 --project <name>` | Queues sessions from before installation; only sittings from the last N days are processed, oldest first |
+| `vm consolidate [--project <name>] [--dry-run]` | Keeps project pages within their size limits; `--dry-run` only shows the sizes |
+| `vm search "<words>" [--project <name>] [--since <date>]` | Full-text search over the vault; matches word stems; `--json` for machine-readable output |
 | `vm index` | Regenerates `index.md` |
 | `vm lint` | Writes a health report |
 | `vm sync` | pull, commit, push |
 | `vm status` | Queue and last run status; `--json` for machine-readable output |
 | `vm capture` | Pushes raw digests of unprocessed sessions to the `outbox/<machine>` branch (no LLM call) |
-| `vm tick` | Timer entry point: `capture`, then `worker` |
+| `vm tick` | Timer entry point: `capture`, then `worker`, and once a day `consolidate` |
 | `vm config <key> <value>` | Shows or changes this machine's settings |
 | `vm install` / `vm uninstall` | Installs or removes the hooks, skill and timer on this machine |
 
@@ -180,4 +191,5 @@ The scripts live under `99-Meta/System/` and are available on every machine as `
 - Every machine processes its own sessions and appends a "machine, session, last processed offset" line to the `99-Meta/System/processed.txt` ledger. The ledger is shared through git; a machine never processes a session another machine already processed.
 - A machine with `capture` on (e.g. a laptop whose lid is often closed) pushes a secret-redacted digest of its unprocessed sessions to the `outbox/<machine>` branch after every agent reply. That branch is overwritten each time and never enters `main` history.
 - A machine with `process_remote` on (e.g. an always-on server) processes a packet itself if its owner has not processed it within `remote_idle_minutes` (30 min), and records it under the owner's name. This way the last session of a laptop that was closed still reaches the vault.
+- The daily consolidation runs on whichever machine's timer fires first after `consolidate_hour` (04:00); the `99-Meta/System/consolidated.txt` ledger stops the others from repeating it. `vm config consolidate false` turns it off on one machine.
 - The `minutes` and `sessions` fields of a session file are recomputed from the `(N min · tool)` headings in the file; do not change the duration in a heading.

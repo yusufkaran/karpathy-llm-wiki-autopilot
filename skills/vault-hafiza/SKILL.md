@@ -1,6 +1,6 @@
 ---
 name: vault-hafiza
-description: Kullanıcının kalıcı hafızası olan, Claude Code ve Codex oturumlarının damıtıldığı ve git ile makineler arasında eşitlenen Obsidian vault'unu okur ve yazar. Oturumda üretilen notları, kararları ve öğrenimleri vault'a kaydeder; geçmiş çalışmayı, proje durumunu ve süre dökümünü vault'tan cevaplar; süre panosunu açar; yeni kaynakları işler; vault sağlık kontrolü yapar; sistemi kurar, günceller ya da kaldırır. Tetikleyiciler; "obsidiene geçir", "obsidian'a aktar", "vault'a yaz", "hafızaya kaydet", "bunu not al", "nerede kalmıştık", "geçen hafta X projesinde ne yaptım", "X projesinde ne kadar çalıştım", "panoyu aç", "bu kaynağı işle", "vault lint", "hafıza neden güncellenmedi", "vault hafıza kurulumu", "hafızayı güncelle".
+description: Kullanıcının kalıcı hafızası olan, Claude Code ve Codex oturumlarının damıtıldığı ve git ile makineler arasında eşitlenen Obsidian vault'unu okur ve yazar. Oturumda üretilen notları, kararları ve öğrenimleri vault'a kaydeder; geçmiş çalışmayı, proje durumunu ve süre dökümünü vault'tan cevaplar, vault'ta arama yapar; süre panosunu açar; yeni kaynakları işler; vault sağlık kontrolü yapar; sistemi kurar, günceller ya da kaldırır. Tetikleyiciler; "obsidiene geçir", "obsidian'a aktar", "vault'a yaz", "hafızaya kaydet", "bunu not al", "nerede kalmıştık", "geçen hafta X projesinde ne yaptım", "hafızada X'i ara", "proje sayfasını toparla", "X projesinde ne kadar çalıştım", "panoyu aç", "bu kaynağı işle", "vault lint", "hafıza neden güncellenmedi", "vault hafıza kurulumu", "hafızayı güncelle".
 ---
 
 # Vault hafıza
@@ -21,6 +21,7 @@ Oturumlar bittikten yaklaşık 20 dakika sonra arka plan işçisi tarafından ke
 | "Şunu not al: …" gibi belirli bir içerik | Belirli bir notu yaz |
 | "Nerede kalmıştık", "X'te ne yapmıştık" | Hafızadan cevapla |
 | "Ne kadar çalıştım", "geçen hafta ne yaptım" | Süre dökümü |
+| "Proje sayfası çok uzadı", "hafızayı toparla" | Toparlama |
 | "Panoyu aç" | Pano |
 | "Bu yazıyı / PDF'i işle" | Kaynak işle |
 | "Vault'u kontrol et", "lint" | Sağlık kontrolü |
@@ -51,17 +52,24 @@ Komut oturumun o ana kadarki kısmını işler. Oturum devam ederse kalan kısı
 
 Kullanıcı kaydedilecek içeriği açıkça söylediyse işçiyi bekleme, doğrudan yaz:
 
-1. `CLAUDE.md`'ye göre doğru yeri seç. Önce `index.md`'de ve ilgili klasörde aynı konuda sayfa var mı bak; varsa onu güncelle.
+1. `CLAUDE.md`'ye göre doğru yeri seç. Önce aynı konuda sayfa var mı bak (`vm search "<kelime>"`, sonra ilgili klasör); varsa onu güncelle. Tek satırı aşan proje bilgisi o projenin `notes/` klasöründeki bir sayfaya gider; proje sayfasının `Bilinmesi gerekenler` bölümüne tek satırlık işaretçi bırakılır.
 2. Yeri belli değilse `00-Inbox/YYYY-MM-DD <konu>.md` olarak yaz.
 3. Frontmatter zorunlu. Sır (anahtar, token, şifre) yazma.
 4. `vm sync` çalıştır ve sonucu raporla.
 
 ## Hafızadan cevapla
 
-1. `index.md`'yi oku ve ilgili sayfaları bul.
-2. Proje sorusuysa önce proje sayfasını (`02-Projects/PRJ-<ad>/PRJ-<ad>.md`) oku; ayrıntı gerekiyorsa o projenin `sessions/` dosyalarını ve `log.md`'de `| PRJ-<ad> |` geçen satırları oku.
-3. Cevabı vault-göreli sayfa yollarıyla ver. Vault'ta olmayan bilgiyi uydurma; yoksa "kayıt yok" de.
-4. Cevap kalıcı değer taşıyorsa (karşılaştırma, analiz) `04-Resources/Syntheses/` altına sayfa olarak kaydetmeyi öner.
+1. Proje sorusuysa önce proje sayfasını oku (`02-Projects/PRJ-<ad>/PRJ-<ad>.md`). `Bilinmesi gerekenler` satırları, ayrıntının durduğu `notes/` sayfalarına işaret eder.
+2. Bir şeyin nerede olduğunu bilmiyorsan ara:
+
+   ```bash
+   ~/.vault-memory/bin/vm search "<kelime>" [--project <ad>] [--since YYYY-MM-DD] [--type session|project|note|adr|topic]
+   ```
+
+   Arama kelime köküyle eşleşir ("önbellek" yazınca "önbelleği" de bulunur); bu yüzden cümle yerine bir iki anahtar kelime yaz. İşe yarar sonuç çıkmazsa başka bir kelimeyle yeniden ara. Tam ifade için tırnak kullan: `vm search '"hafta önbelleği"'`. Sonucun gösterdiği dosyayı açıp o bölümü oku; yalnızca alıntıya bakarak cevap verme.
+3. Olayların sırası gerekiyorsa o projenin `sessions/` dosyalarını ve `log.md`'de `| PRJ-<ad> |` geçen satırları oku. `index.md` bütün sayfaların kataloğudur.
+4. Cevabı vault-göreli sayfa yollarıyla ver. Vault'ta olmayan bilgiyi uydurma; yoksa "kayıt yok" de. Eski ve yeni kayıt çelişiyorsa yenisi geçerlidir; bunu belirt.
+5. Cevap kalıcı değer taşıyorsa (karşılaştırma, analiz) `04-Resources/Syntheses/` altına sayfa olarak kaydetmeyi öner.
 
 ## Süre dökümü
 
@@ -76,6 +84,17 @@ Süreyi kafadan hesaplama, raporu çalıştır:
 - `--detail` her gün için oturum başlıklarını da yazar. `--json` makine okunur çıktı verir.
 
 Kullanıcıya şunu belirt: süre, ajanla etkin çalışma süresidir; ajansız geçen zamanı ve uzun boşlukları içermez, aynı anda açık oturumlar ayrı ayrı sayılır. Grafik ve filtre için panoyu öner.
+
+## Toparlama
+
+Proje sayfalarının boyut sınırı vardır, çünkü sayfa her oturumun başında ajana gösterilir. `vm consolidate` günde bir kez kendiliğinden çalışıp sayfaları sınırların içinde tutar. Elle:
+
+```bash
+~/.vault-memory/bin/vm consolidate --dry-run        # boyutlar ve sınırını aşan bölümler
+~/.vault-memory/bin/vm consolidate --project <ad>   # tek projeyi şimdi toparla (LLM çağırır; birkaç dakika sürebilir)
+```
+
+Maddeler kelimesi kelimesine projenin `notes/` klasöründeki sayfalara taşınır; bitmiş `- [x]` maddeler dışında hiçbir şey silinmez. Her çalışma tek commit'tir: geri almak için vault'ta `git revert <commit>`, sonra `vm sync`.
 
 ## Pano
 

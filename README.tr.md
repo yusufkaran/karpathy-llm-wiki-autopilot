@@ -37,16 +37,23 @@ git commit + push ──► özel uzak depon ──► diğer makineler çeker
 - **Otomatik oturum kaydı.** Biten her oturum, proje ve gün başına bir dosyaya istek, yapılanlar, kararlar ve
   açık işlerle eklenir. Önemsiz oturumlar tek satırla geçer.
 - **Canlı proje sayfaları.** Durum, açık işler, kararlar ve "bilinmesi gerekenler" her oturumdan sonra yeniden yazılır.
-- **Oturum başında hafıza.** `SessionStart` hook'u, projenin güncel durumunu, açık işlerini ve son beş oturumunu
-  her yeni Claude Code oturumunun bağlamına koyar.
+- **Küçük kalan sayfalar.** Proje sayfasının her bölümünün betiğin zorladığı bir boyut sınırı vardır. Sığmayan,
+  kelimesi kelimesine proje klasöründeki not sayfalarına taşınır: LLM yalnızca hangi maddenin nereye gideceğini
+  planlar, taşımayı betik yapar; hiçbir şey silinmez ya da yeniden yazılmaz. `vm consolidate` günde bir kez çalışır,
+  her çalışma tek commit'tir.
+- **Oturum başında hafıza.** `SessionStart` hook'u her yeni Claude Code oturumuna en çok 400 kelimelik bir özet
+  (durum, en önemli açık işler, en önemli tuzaklar; bütün cümlelerle) ve gerisinin nerede olduğunu gösteren bir
+  harita verir.
+- **Ajanlar için arama.** `vm search` vault'ta tam metin arama yapar (SQLite FTS5, ek bağımlılık yok). Kelime
+  köküyle eşleşir, yani `önbellek` yazınca `önbelleği` de bulunur; proje, tarih ve sayfa türüne göre süzer.
 - **Süre takibi.** Oturum başına etkin dakika, tablo için `vm report`, grafik için yerel pano.
 - **Birden çok makine.** Ortak bir defterle git eşitlemesi; aynı oturum iki kez işlenmez. Oturumun ortasında
   kapağı kapanan dizüstü, son oturumunu hep açık bir makineye devredebilir.
 - **Kaynak işleme.** Bir yazıyı ya da PDF'i `00-Inbox/` veya `05-Raw/clippings/` altına at; `vm ingest` özet
   sayfası yazar ve değdiği sayfaları günceller.
-- **Sağlık kontrolü.** `vm lint` kopuk linkleri, yetim sayfaları ve eksik frontmatter'ı bulur.
+- **Sağlık kontrolü.** `vm lint` kopuk linkleri, yetim sayfaları, eksik frontmatter'ı ve boyut sınırını aşan sayfaları bulur.
 - **İngilizce ya da Türkçe** vault sayfaları, CLI çıktısı ve pano.
-- **Küçük ayak izi.** Yalnızca standart kütüphane kullanan tek bir Python dosyası; veritabanı yok, isteğe bağlı
+- **Küçük ayak izi.** Yalnızca standart kütüphane kullanan tek bir Python dosyası; veritabanı sunucusu yok, isteğe bağlı
   pano dışında sunucu süreci yok.
 
 ## Gereksinimler
@@ -149,7 +156,7 @@ Her yenilemede vault'u okur, hiçbir şeyi değiştirmez. Seçenekler: `--port`,
 | Komut | İş |
 |---|---|
 | `vm worker [--now] [--session ID] [--sync] [--max N]` | Biten oturumları işler, commit ve push yapar |
-| `vm tick` | Zamanlayıcı girişi: önce `capture`, sonra `worker` |
+| `vm tick` | Zamanlayıcı girişi: önce `capture`, sonra `worker`, günde bir kez de `consolidate` |
 | `vm hook session-start\|session-end\|stop` | Claude Code hook girişi |
 | `vm report [--project P] [--from T --to T \| --days N \| --week this\|last] [--detail] [--json]` | Proje ve gün bazında süre |
 | `vm status [--json]` | Kuyruk, uyarı, son kayıt satırları |
@@ -157,6 +164,8 @@ Her yenilemede vault'u okur, hiçbir şeyi değiştirmez. Seçenekler: `--port`,
 | `vm sync` | pull, commit, push |
 | `vm index` | `index.md`'yi yeniden üretir |
 | `vm lint` | `99-Meta/Lint/` altına sağlık raporu yazar |
+| `vm consolidate [--project P] [--dry-run] [--no-llm] [--topics]` | Proje sayfalarını boyut sınırları içinde tutar; `--dry-run` yalnızca boyutları gösterir |
+| `vm search KELİMELER… [--project P] [--since D] [--until D] [--type T] [-n N] [--json] [--rebuild]` | Vault'ta tam metin arama |
 | `vm context [--cwd KLASÖR]` | Bir klasörün proje hafızasını yazdırır (Codex gibi hook'suz ajanlar için) |
 | `vm ingest [--now] [--path P] [--dry-run]` | Gelen kutusu klasörlerindeki yeni dosyaları işler |
 | `vm backfill --days N [--project P] [--exclude X] [--dry-run]` | Kurulumdan önceki oturumları kuyruğa alır |
@@ -186,6 +195,15 @@ Ayarlar iki dosyadan gelir. Makineye özel değer ortak değeri ezer.
 | `sources` | `["claude", "codex"]` | ortak | Hangi ajanların transkriptleri okunur |
 | `projects_roots` | `~/Projeler`, `~/Projects`, `~/code`, `~/dev`, `~/src`, `~/work`, … | ortak | Doğrudan alt klasörleri proje sayılan klasörler |
 | `ingest_dirs` | `00-Inbox`, `05-Raw/clippings`, `05-Raw/files` | ortak | `vm ingest`'in izlediği klasörler |
+| `limit_status_words` | `120` | ortak | Proje sayfasında durum bölümünün en fazla kelime sayısı |
+| `limit_open_items` | `25` | ortak | Proje sayfasındaki en fazla açık iş |
+| `limit_decisions` | `40` | ortak | Proje sayfasındaki en fazla karar |
+| `limit_notes_items`, `limit_note_words` | `25`, `30` | ortak | Bilinmesi gerekenler için en fazla satır ve satır başına kelime |
+| `limit_slack` | `0.25` | ortak | Bir bölüm sınırını bu oranda aşınca toparlanır |
+| `brief_words` | `400` | ortak | Oturum başında verilen özetin boyutu |
+| `stale_open_days` | `14` | ortak | Projenin bu kadar gündür dokunmadan geçtiği açık işler bekleyen işler sayfasına gider (`0` = hiç) |
+| `consolidate`, `consolidate_hour` | `true`, `4` | ortak | Günlük toparlama açık mı ve hangi saatten sonra çalışır |
+| `topics_interval_days` | `7` | ortak | Birden çok projenin paylaştığı öğrenimlerin Topic sayfalarında toplanma sıklığı |
 | `vault` | – | makine | Vault'un yolu |
 | `machine` | bilgisayar adı | makine | Dosya adlarında kullanılan makine adı |
 | `claude_bin` | `claude` | makine | Claude Code CLI'ın yolu |

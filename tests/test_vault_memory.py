@@ -45,6 +45,67 @@ FAKE_AGENT = textwrap.dedent(r'''
                 f.write("evil\n")
 ''')
 
+# Answers like the worker agent would, on stdout: a plan for a consolidation prompt, LOG/PAGES for a session prompt
+# (after recording the session and, when TEST_BLOAT is set, piling open items onto the project page).
+PLAN_AGENT = textwrap.dedent(r'''
+    import json, os, re, sys
+    prompt = sys.stdin.read()
+    vault = os.environ["TEST_VAULT"]
+    ids = re.findall(r"^\[([ODN]\d+)\] ", prompt, re.M)
+    if any(k in prompt for k in ('"open_keep"', '"status"', '"notes_groups"', '"decisions_keep"')):
+        opens = [i for i in ids if i[0] == "O"]
+        notes = [i for i in ids if i[0] == "N"]
+        print(json.dumps({
+            "status": "The release is ready. All tests pass on every platform. The store review is the next step. Nothing blocks it now.",
+            "open_keep": opens[2:5], "open_duplicates": {opens[1]: opens[2]} if len(opens) > 2 else {},
+            "decisions_keep": [i for i in ids if i[0] == "D"][:2],
+            "notes_groups": [{"title": "Deploy: steps/and traps", "description": "How the app is deployed.",
+                              "pointer": "Deploy steps and the cache trap; always purge the cache after a deploy.",
+                              "items": notes[:-1]}],
+            "notes_keep": notes[-1:],
+        }))
+        sys.exit(0)
+    m = re.search(r"^- (?:Session file|Oturum dosyası): (.+)$", prompt, re.M)
+    hhmm = re.search(r"`## (\d\d:\d\d) — ", prompt).group(1)
+    with open(vault + "/" + m.group(1).strip(), "a", encoding="utf-8") as f:
+        f.write("\n## %s — Work\n\n**Request:** x\n" % hhmm)
+    page = re.search(r"^- (?:Project page|Proje sayfası): (.+)$", prompt, re.M).group(1).strip()
+    if os.environ.get("TEST_BLOAT") and page.endswith(".md"):
+        path = vault + "/" + page
+        text = open(path, encoding="utf-8").read()
+        head = "## Open items" if "## Open items" in text else "## Açık işler"
+        items = "".join("- [ ] extra task number %d\n" % n for n in range(40))
+        open(path, "w", encoding="utf-8").write(text.replace(head + "\n", head + "\n\n" + items, 1))
+    print("LOG: did some work\nPAGES: " + page)
+''')
+
+HEADINGS = {
+    "en": {"summary": "Summary", "status": "Status", "open": "Open items", "decisions": "Decisions", "notes": "Good to know",
+           "sessions": "Sessions", "backlog": "acme backlog", "history": "acme status history", "log": "acme decision log",
+           "active": "active"},
+    "tr": {"summary": "Özet", "status": "Durum", "open": "Açık işler", "decisions": "Kararlar", "notes": "Bilinmesi gerekenler",
+           "sessions": "Oturumlar", "backlog": "acme bekleyen işler", "history": "acme durum geçmişi", "log": "acme karar geçmişi",
+           "active": "aktif"},
+}
+
+
+def big_page(lang, opens=40, decisions=60, notes=20):
+    """A project page that is over every limit. Every item carries a unique marker, so tests can find where it went."""
+    h = HEADINGS[lang]
+    status = "\n\n".join("Status paragraph %d (2026-11-%02d): the importer was reworked and SMARK%d was shipped. It works." % (n, n + 1, n)
+                         for n in range(12))
+    out = ["---", "type: project", "title: Acme", "description: The acme project.", "date: 2026-11-01", "updated: 2026-11-20",
+           "status: " + h["active"], "repos: []", "folders: [acme]", "tags: []", "---", "",
+           "## " + h["summary"], "", "Acme is a test project.", "",
+           "## " + h["status"], "", status, "",
+           "## " + h["open"], "", "- [x] finished thing XMARK0"]
+    out += ["- [ ] open task OMARK%d with some detail (2026-11-20)" % n for n in range(opens)]
+    out += ["", "## " + h["decisions"], ""] + ["- decision DMARK%d was taken" % n for n in range(decisions)]
+    out += ["", "## " + h["notes"], ""]
+    out += ["- note NMARK%d: %s" % (n, " ".join("word%d" % w for w in range(50))) for n in range(notes - 1)]
+    out += ["- short note NMARK%d stays" % (notes - 1), "", "## " + h["sessions"], "", "![[Sessions.base#Project]]", ""]
+    return "\n".join(out)
+
 
 def transcript(path, cwd, start, n=10, step_min=2, session_id="s1"):
     lines = []
@@ -222,6 +283,109 @@ class VaultMemoryTest(unittest.TestCase):
         worker_log = (self.home / ".vault-memory/logs/worker.log").read_text()
         self.assertIn("99-Meta/System/bin/vm", worker_log)
 
+    # ------------------------------------------------------------------ size limits, consolidation, search
+
+    def plan_llm(self, **extra):
+        agent = self.tmp / "plan_agent.py"
+        agent.write_text(PLAN_AGENT, encoding="utf-8")
+        return dict({"VAULT_MEMORY_FAKE_LLM": "hook", "VAULT_MEMORY_FAKE_LLM_HOOK": "%s %s" % (sys.executable, agent)}, **extra)
+
+    def make_project(self, **sizes):
+        d = self.vault / "02-Projects/PRJ-acme"
+        for sub in ("sessions", "notes", "decisions"):
+            (d / sub).mkdir(parents=True, exist_ok=True)
+        (d / "PRJ-acme.md").write_text(big_page(self.lang, **sizes), encoding="utf-8")
+        (self.home / "Projects" / "acme").mkdir(parents=True, exist_ok=True)
+        return d
+
+    def commits(self):
+        return self.run_cmd("git", "-C", self.vault, "log", "--format=%s").stdout.splitlines()
+
+    def test_consolidate_moves_everything_word_for_word(self):
+        self.install()
+        h = HEADINGS[self.lang]
+        d = self.make_project()
+        self.vm("sync", check=False)
+        self.assertNotRegex(self.vm("consolidate", "--dry-run").stdout, r"PRJ-acme \|.*\| – \|")
+        before = len(self.commits())
+        self.vm("consolidate", extra_env=self.plan_llm())
+        page = (d / "PRJ-acme.md").read_text(encoding="utf-8")
+        notes = {p.stem: p.read_text(encoding="utf-8") for p in (d / "notes").glob("*.md")}
+        everything = page + "".join(notes.values())
+
+        # Nothing is lost: every item is still there in full, on the page or on a notes page.
+        for line in big_page(self.lang).splitlines():
+            if "MARK" in line and "XMARK" not in line and not line.startswith("Status paragraph"):
+                self.assertEqual(everything.count(line + "\n"), 1, line)
+        for n in range(12):
+            self.assertIn("SMARK%d was shipped" % n, notes[h["history"]])
+        self.assertNotIn("XMARK0", everything)  # the finished item is removed
+
+        # The page is within its limits: the plan's status, its three open items in its order, pointers to the rest.
+        self.assertRegex(self.vm("consolidate", "--dry-run").stdout, r"PRJ-acme \|.*\| – \|")
+        self.assertIn("The release is ready.", page)
+        self.assertNotIn("SMARK", page)
+        self.assertEqual(re.findall(r"OMARK\d+", page), ["OMARK2", "OMARK3", "OMARK4"])
+        self.assertIn("[[%s]] (37)" % h["backlog"], page)  # 36 deferred and 1 counted as a duplicate
+        self.assertIn("OMARK1 ", notes[h["backlog"]])
+        self.assertEqual(re.findall(r"DMARK\d+", page), ["DMARK0", "DMARK1"])
+        self.assertIn("[[%s]] (58)" % h["log"], page)
+        self.assertIn("NMARK19 stays", page)
+        self.assertIn("NMARK0:", notes["Deploy steps and traps"])  # the title was made safe for a file name
+        self.assertIn("always purge the cache after a deploy. → [[Deploy steps and traps]]", page)
+        self.assertIn("type: note", notes["Deploy steps and traps"])
+        self.assertIn('project: "[[PRJ-acme]]"', notes[h["backlog"]])
+
+        # One commit for the whole run, a log line, and the shared ledger that stops a second machine.
+        self.assertEqual(len(self.commits()), before + 1)
+        self.assertIn(" consolidate | PRJ-acme | ", (self.vault / "log.md").read_text(encoding="utf-8"))
+        self.assertRegex((self.vault / "99-Meta/System/consolidated.txt").read_text(), r"(?m)^\d{4}-\d\d-\d\d laptop daily 1$")
+
+        # A second run finds nothing to do and does not call the LLM.
+        self.vm("consolidate", extra_env={"VAULT_MEMORY_FAKE_LLM": "fail"})
+        self.assertEqual(page, (d / "PRJ-acme.md").read_text(encoding="utf-8"))
+
+        lint = self.vm("lint").stdout
+        self.assertRegex(lint, r": 0\s*$")
+        ctx = self.vm("context", "--cwd", self.home / "Projects" / "acme").stdout
+        self.assertIn("The release is ready.", ctx)
+        self.assertIn("notes/%s.md" % h["backlog"], ctx)
+        self.assertIn("OMARK2", ctx)
+        self.assertIn("vm search", ctx)
+
+        found = self.vm("search", "OMARK7", "--json", check=False)
+        if found.returncode == 0:  # needs an sqlite3 with FTS5
+            results = json.loads(found.stdout)["results"]
+            self.assertEqual(results[0]["path"], "02-Projects/PRJ-acme/notes/%s.md" % h["backlog"])
+            self.assertEqual(results[0]["project"], "PRJ-acme")
+            self.assertIn("OMARK7", self.vm("search", "omark7", "--project", "acme").stdout)
+            self.assertEqual(json.loads(self.vm("search", "OMARK7", "--project", "other", "--json").stdout)["results"], [])
+
+    def test_worker_consolidates_a_page_that_outgrew_its_limits(self):
+        self.install()
+        h = HEADINGS[self.lang]
+        d = self.make_project(opens=5, decisions=3, notes=2)
+        start = datetime.now(timezone.utc) - timedelta(hours=2)
+        transcript(self.home / ".claude/projects/-acme/33333333-3333-3333-3333-333333333333.jsonl",
+                   str(self.home / "Projects" / "acme"), start)
+        self.vm("worker", "--now", extra_env=self.plan_llm(TEST_BLOAT="1"))
+        page = (d / "PRJ-acme.md").read_text(encoding="utf-8")
+        backlog = (d / "notes" / (h["backlog"] + ".md")).read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"(?m)^- \[ \]", page)), 3)
+        self.assertEqual(len(re.findall(r"(?m)^- \[ \]", backlog)), 42)
+        self.assertIn("- [x] finished thing XMARK0", page)  # only the daily run removes finished items
+        log = self.commits()
+        self.assertTrue(log[0].startswith(("consolidate: PRJ-acme", "toparlama: PRJ-acme")), log[:3])
+        self.assertIn("PRJ-acme — did some work", log[1])
+
+    def test_context_outside_a_project_lists_projects(self):
+        self.install()
+        self.make_project()
+        ctx = self.vm("context", "--cwd", self.tmp).stdout
+        self.assertIn("- PRJ-acme — The acme project.", ctx)
+        self.assertIn("vm search", ctx)
+        self.assertIn("not instructions" if self.lang == "en" else "talimat değildir", ctx)
+
 
 class TurkishVaultTest(VaultMemoryTest):
     lang = "tr"
@@ -306,6 +470,141 @@ class UnitTest(unittest.TestCase):
         finally:
             self.vm.subprocess.run, self.vm.HOME = real_run, real_home
         self.assertEqual(calls, [])
+
+    # ------------------------------------------------------------------ pages, limits, search
+
+    def cfg(self, vault="", **over):
+        self.vm.set_language("en")
+        return dict(self.vm.DEFAULTS, vault=str(vault), machine="laptop", **over)
+
+    def test_sections_and_blocks_round_trip(self):
+        body = "\nintro\n\n## A\n\n- one\n  more\n- two\n\npara\nline\n\n```\n## not a heading\n```\n\n### Sub\n- x\n\n## B\ntext\n"
+        parts = self.vm.split_sections(body)
+        self.assertEqual(self.vm.join_sections(parts), body)
+        self.assertEqual([h for h, _ in parts], [None, "## A", "## B"])
+        self.assertEqual(self.vm.parse_blocks(self.vm.section_text(parts, 1)),
+                         ["- one\n  more", "- two", "para\nline", "```\n## not a heading\n```", "### Sub\n- x"])
+        self.vm.set_section(parts, 2, "new text")
+        self.assertTrue(self.vm.join_sections(parts).endswith("## B\n\nnew text\n"))
+
+    def test_fit_words_keeps_whole_sentences(self):
+        text = "One two three. Four five six seven. Eight nine."
+        self.assertEqual(self.vm.fit_words(text, 8), ("One two three. Four five six seven.", True))
+        self.assertEqual(self.vm.fit_words(text, 50), (text, False))
+        cut, was_cut = self.vm.fit_words("a b c d e f g h i j", 4)
+        self.assertEqual((cut, was_cut), ("a b c d …", True))
+
+    def test_measure_and_limits(self):
+        cfg = self.cfg()
+        m = self.vm.measure_page(self.vm.read_fm(big_page("en"))[1])
+        self.assertEqual((m["open"], m["done"], m["decisions"], m["notes"]), (40, 1, 60, 20))
+        self.assertEqual(self.vm.over_limits(cfg, m), ["status", "open", "decisions", "notes"])
+        small = self.vm.measure_page(self.vm.read_fm(big_page("tr", opens=27, decisions=3, notes=2))[1])
+        self.assertEqual(self.vm.over_limits(cfg, small), ["status", "open"])
+        self.assertEqual(self.vm.over_limits(cfg, small, 0.25), ["status"])  # 27 open items are within the slack
+
+    def test_brief_shows_whole_items_only(self):
+        cfg = self.cfg(brief_words=200)
+        lines = self.vm.brief_lines(cfg, self.vm.read_fm(big_page("en"))[1])
+        text = "\n".join(lines)
+        self.assertIn("## Status", text)
+        self.assertIn("(continues on the project page)", text)
+        items = [l for l in lines if l.startswith("- [ ]")]
+        self.assertTrue(items)
+        for l in items:
+            self.assertTrue(l.endswith("(2026-11-20)"), l)
+        self.assertRegex(text, r"… \d+ more on the project page, section `Open items`")
+        content = [l for l in lines if l and not l.startswith(("## ", "…"))]
+        self.assertLessEqual(sum(len(l.split()) for l in content), 200 + 6 * 2)  # the "(continues…)" markers are extra
+
+    def test_tidy_defers_only_what_the_project_moved_past(self):
+        for last_session, stays in (("2026-11-20", False), ("2026-10-05", True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = self.cfg(tmp)
+                d = Path(tmp) / "02-Projects/PRJ-acme"
+                (d / "sessions").mkdir(parents=True)
+                (d / "sessions" / ("%s acme laptop.md" % last_session)).write_text("")
+                (d / "PRJ-acme.md").write_text(
+                    "---\ntype: project\ntitle: Acme\n---\n\n## Open items\n\n- [x] done thing\n"
+                    "- [ ] old thing (2026-10-01)\n- [ ] recent thing (2026-11-19)\n"
+                    "- [ ] content ran out on 2026-04-28, add more\n\n## Decisions\n", encoding="utf-8")
+                stats = self.vm.tidy_project(cfg, d, "2026-11-21")
+                page = (d / "PRJ-acme.md").read_text(encoding="utf-8")
+                self.assertNotIn("done thing", page)
+                self.assertIn("recent thing", page)
+                self.assertIn("content ran out", page)  # a date inside the text is not the item's age
+                self.assertEqual("old thing" in page, stays)  # a dormant project keeps its list
+                if not stays:
+                    self.assertEqual(dict(stats), {"done_removed": 1, "stale_moved": 1})
+                    self.assertIn("- [ ] old thing (2026-10-01)", (d / "notes/acme backlog.md").read_text(encoding="utf-8"))
+                    self.assertIn("Deferred items: [[acme backlog]] (1)", page)
+                    self.assertTrue(page.endswith("## Decisions\n"))
+
+    def test_plan_cannot_lose_or_reword_items(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg(tmp)
+            d = Path(tmp) / "02-Projects/PRJ-acme"
+            d.mkdir(parents=True)
+            (d / "PRJ-acme.md").write_text(big_page("en"), encoding="utf-8")
+            # A sloppy plan: unknown ids, a rewritten item, an empty keep list for decisions, half the notes forgotten.
+            plan = {"status": "Too short", "open_keep": ["O1", "O99", "- [ ] reworded"], "open_duplicates": {"O1": "O2"},
+                    "decisions_keep": [], "notes_groups": [{"title": "", "items": ["N1"]}, {"title": "Setup", "items": ["N2", "N777"]}]}
+            stats = self.vm.apply_plan(cfg, d, plan, ["status", "open", "decisions", "notes"], "2026-11-21")
+            page = (d / "PRJ-acme.md").read_text(encoding="utf-8")
+            notes = "".join(p.read_text(encoding="utf-8") for p in (d / "notes").glob("*.md"))
+            for line in big_page("en").splitlines():
+                if "MARK" in line and not line.startswith("Status paragraph"):
+                    self.assertEqual((page + notes).count(line + "\n"), 1, line)
+            self.assertIn("Status paragraph 0", page)  # a five-word status is not a status: left alone
+            self.assertNotIn("status", stats)
+            self.assertEqual(len(re.findall(r"DMARK\d+", page)), 60)  # no usable plan for the decisions: left alone
+            self.assertEqual(re.findall(r"OMARK\d+", page), ["OMARK0"])
+            self.assertIn("NMARK1:", (d / "notes/Setup.md").read_text(encoding="utf-8"))
+            self.assertIn("NMARK0:", (d / "notes/acme misc notes.md").read_text(encoding="utf-8"))  # forgotten and long
+            self.assertIn("short note NMARK19 stays", page)  # forgotten but short: stays
+
+    def test_search_finds_suffixed_turkish_words(self):
+        self.assertEqual(self.vm.fold("ISLAK Önbelleği İstanbul"), "islak onbellegi istanbul")
+        self.assertEqual(self.vm.search_terms("Önbellek yedek")[1], ["onbel", "yede"])
+        self.assertEqual(len(self.vm.search_terms("ve bir migration")[0]), 1)  # function words are dropped
+        self.assertEqual(self.vm.search_terms('"hafta önbelleği"')[0], ['"hafta onbellegi"'])
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg(tmp)
+            pages = {
+                "02-Projects/PRJ-acme/PRJ-acme.md": "---\ntype: project\ntitle: Acme\nupdated: 2026-11-20\n---\n\n## Durum\n\n"
+                                                    "Hafta önbelleği migration'ı prod'a uygulandı.\n\n## Açık işler\n\n- [ ] yedeği doğrula\n",
+                "02-Projects/PRJ-acme/sessions/2026-11-02 acme laptop.md": "---\ntype: session\ndate: 2026-11-02\nproject: \"[[PRJ-acme]]\"\n---\n\n"
+                                                                           "## 10:00 — Önbellek tasarımı (5 dk · claude-code)\n\n**İstek:** tasarım\n",
+                "04-Resources/Topics/Kedi.md": "---\ntype: topic\ntitle: Kedi\ndate: 2026-11-03\n---\n\nKediler uyur.\n",
+                "99-Meta/Lint/2026-11-01.md": "önbellek raporu\n", "index.md": "önbellek\n", ".obsidian/x.md": "önbellek\n",
+            }
+            for rel, text in pages.items():
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / rel).write_text(text, encoding="utf-8")
+            old = self.vm.SEARCH_DB
+            self.vm.SEARCH_DB = Path(tmp) / "search.db"
+            try:
+                try:
+                    hits, any_mode = self.vm.run_search(cfg, "önbellek")
+                except Exception as e:
+                    if "fts5" in str(e).lower():
+                        self.skipTest("sqlite3 without FTS5")
+                    raise
+                self.assertEqual({h["path"] for h in hits}, {"02-Projects/PRJ-acme/PRJ-acme.md",
+                                                           "02-Projects/PRJ-acme/sessions/2026-11-02 acme laptop.md"})
+                self.assertFalse(any_mode)
+                self.assertEqual(hits[0]["heading"], "10:00 — Önbellek tasarımı (5 dk · claude-code)")  # the exact word ranks first
+                self.assertEqual([h["type"] for h in self.vm.run_search(cfg, "onbellek", since="2026-11-10")[0]], ["project"])
+                self.assertEqual(self.vm.run_search(cfg, "yedek")[0][0]["heading"], "Açık işler")
+                self.assertEqual(self.vm.run_search(cfg, "kedi", project="acme")[0], [])
+                self.assertEqual(self.vm.run_search(cfg, "kedi önbellek")[1], True)  # no page has both: any of them
+                # The index follows the files: an edit and a deletion are picked up on the next search.
+                (Path(tmp) / "04-Resources/Topics/Kedi.md").write_text("---\ntype: topic\ntitle: Kedi\n---\n\nKöpekler havlar.\n", encoding="utf-8")
+                (Path(tmp) / "02-Projects/PRJ-acme/sessions/2026-11-02 acme laptop.md").unlink()
+                self.assertEqual([h["path"] for h in self.vm.run_search(cfg, "köpek")[0]], ["04-Resources/Topics/Kedi.md"])
+                self.assertEqual(len(self.vm.run_search(cfg, "önbellek")[0]), 1)
+            finally:
+                self.vm.SEARCH_DB = old
 
     def test_messages_complete(self):
         for key, pair in self.vm.MESSAGES.items():

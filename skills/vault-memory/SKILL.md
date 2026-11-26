@@ -1,6 +1,6 @@
 ---
 name: vault-memory
-description: Reads and writes the user's persistent memory, an Obsidian vault that Claude Code and Codex sessions are distilled into and that git keeps in sync across machines. Saves notes, decisions and lessons from the current session; answers questions about past work, project status and time spent; opens the local time dashboard; processes new sources; runs the vault health check; installs, upgrades or removes the system. Triggers include "save this to my vault", "remember this", "note this down", "where did we leave off", "what did we do last week on X", "how much time did I spend on X", "open my work dashboard", "process this source", "vault lint", "why isn't my memory updating", "set up vault memory", "upgrade vault memory".
+description: Reads and writes the user's persistent memory, an Obsidian vault that Claude Code and Codex sessions are distilled into and that git keeps in sync across machines. Saves notes, decisions and lessons from the current session; answers questions about past work, project status and time spent, and searches the vault; opens the local time dashboard; processes new sources; runs the vault health check; installs, upgrades or removes the system. Triggers include "save this to my vault", "remember this", "note this down", "where did we leave off", "what did we do last week on X", "search my memory for X", "tidy the project page", "how much time did I spend on X", "open my work dashboard", "process this source", "vault lint", "why isn't my memory updating", "set up vault memory", "upgrade vault memory".
 ---
 
 # Vault memory
@@ -21,6 +21,7 @@ A background worker processes sessions on its own about 20 minutes after they go
 | "Remember this: …", a specific piece of content | Write a specific note |
 | "Where did we leave off", "what did we do in X" | Answer from memory |
 | "How much did I work", "what did I do last week" | Time report |
+| "The project page got too long", "tidy my memory" | Consolidate |
 | "Open my dashboard" | Dashboard |
 | "Process this article / PDF" | Process a source |
 | "Check the vault", "lint" | Health check |
@@ -51,17 +52,24 @@ The command processes the session up to this moment. If the session continues, t
 
 If the user said exactly what to save, don't wait for the worker; write it yourself:
 
-1. Pick the right place according to `CLAUDE.md`. Check `index.md` and the relevant folder for a page on the same subject first; if there is one, update it.
+1. Pick the right place according to `CLAUDE.md`. Look for a page on the same subject first (`vm search "<word>"`, then the relevant folder); if there is one, update it. Project knowledge that takes more than one line goes to a page under that project's `notes/` folder, with a one-line pointer in the project page's `Good to know` section.
 2. If the place is unclear, write `00-Inbox/YYYY-MM-DD <subject>.md`.
 3. Frontmatter is required. Never write secrets (keys, tokens, passwords).
 4. Run `vm sync` and report the result.
 
 ## Answer from memory
 
-1. Read `index.md` and find the relevant pages.
-2. For a project question, read the project page first (`02-Projects/PRJ-<name>/PRJ-<name>.md`); for detail, read that project's `sessions/` files and the lines in `log.md` that contain `| PRJ-<name> |`.
-3. Answer with vault-relative page paths. Don't invent what is not in the vault; if it isn't there, say there is no record.
-4. If the answer has lasting value (a comparison, an analysis), offer to save it as a page under `04-Resources/Syntheses/`.
+1. For a project question, read the project page first (`02-Projects/PRJ-<name>/PRJ-<name>.md`). Its `Good to know` lines point to the pages under `notes/` that hold the detail.
+2. When you don't know where something is, search:
+
+   ```bash
+   ~/.vault-memory/bin/vm search "<word>" [--project <name>] [--since YYYY-MM-DD] [--type session|project|note|adr|topic]
+   ```
+
+   The search matches word stems, so one or two key words work better than a sentence. If nothing useful comes back, search again with a different word. Quote an exact phrase: `vm search '"release checklist"'`. Open the file a result names and read that section; don't answer from the snippet alone.
+3. For the order of events, read that project's `sessions/` files and the lines in `log.md` that contain `| PRJ-<name> |`. `index.md` is the catalog of all pages.
+4. Answer with vault-relative page paths. Don't invent what is not in the vault; if it isn't there, say there is no record. When an older and a newer record disagree, the newer one holds; say so.
+5. If the answer has lasting value (a comparison, an analysis), offer to save it as a page under `04-Resources/Syntheses/`.
 
 ## Time report
 
@@ -76,6 +84,17 @@ Never compute time yourself; run the report:
 - `--detail` also lists the session titles for each day. `--json` gives machine-readable output.
 
 Tell the user that this is active time spent with an agent: time without an agent and long gaps between messages are not counted, and parallel sessions are counted separately. For charts and filters, offer the dashboard.
+
+## Consolidate
+
+Project pages have size limits, because an agent is shown the page at the start of every session. `vm consolidate` keeps them within the limits once a day on its own. By hand:
+
+```bash
+~/.vault-memory/bin/vm consolidate --dry-run         # sizes, and the sections that are over their limit
+~/.vault-memory/bin/vm consolidate --project <name>  # tidy one project now (calls the LLM; allow a few minutes)
+```
+
+Items move word for word to pages under the project's `notes/` folder; nothing is deleted except finished `- [x]` items. Each run is one commit: to undo it, `git revert <commit>` in the vault, then `vm sync`.
 
 ## Dashboard
 

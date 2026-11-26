@@ -6,7 +6,7 @@ Burada herhangi bir şey okumadan ya da yazmadan önce kökteki `CLAUDE.md` dosy
 
 Kısa hatırlatma:
 
-- Geçmişle ilgili bir soru için önce `index.md`'yi, sonra ilgili sayfaları oku.
+- Geçmişle ilgili bir soru için `~/.vault-memory/bin/vm search "<kelime>"` çalıştır (kelime köküyle eşleşir; sonuç çıkmazsa başka kelimeyle dene), sonra gösterdiği sayfaları oku. `index.md` katalogdur.
 - Bulunduğun klasörün proje hafızası için `~/.vault-memory/bin/vm context` çalıştır.
 - Sır (anahtar, token, şifre) yazma.
 - `index.md` ve `log.md` dosyalarını elle düzenleme.
